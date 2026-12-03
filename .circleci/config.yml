@@ -1,0 +1,97 @@
+version: 2.1
+
+# CI for every branch push, plus an approved npm release for v-prefixed
+# version tags. Setup and the release procedure are in RELEASING.md.
+
+executors:
+  node:
+    docker:
+      - image: cimg/node:24.22.1
+
+workflows:
+  ci:
+    jobs:
+      - verify:
+          filters:
+            tags:
+              only: /^v.*/
+      - release-check:
+          filters: &release_tags
+            branches:
+              ignore: /.*/
+            tags:
+              only: /^v.*/
+      - approve-publish:
+          type: approval
+          requires:
+            - verify
+            - release-check
+          filters: *release_tags
+      - publish:
+          # The only job that can authenticate to npm.
+          context: npm-publish
+          requires:
+            - approve-publish
+          filters: *release_tags
+
+jobs:
+  verify:
+    executor: node
+    steps:
+      - checkout
+      - run:
+          name: Install dependencies
+          command: npm ci
+      - run:
+          name: Lint
+          command: npm run lint
+      - run:
+          name: Test
+          command: npm test
+      - run:
+          name: Build
+          command: npm run build
+      - run:
+          name: Pack
+          command: |
+            mkdir -p /tmp/release
+            npm pack --pack-destination /tmp/release
+      - run:
+          name: Smoke-test tarball
+          command: .circleci/smoke-test.sh /tmp/release/*.tgz
+      - store_artifacts:
+          path: /tmp/release
+      - persist_to_workspace:
+          root: /tmp/release
+          paths:
+            - '*.tgz'
+
+  release-check:
+    executor: node
+    steps:
+      - checkout
+      - run:
+          name: Check release guards
+          command: |
+            mkdir -p /tmp/release
+            .circleci/release-guard.sh "$CIRCLE_TAG" > /tmp/release/dist-tag
+      - persist_to_workspace:
+          root: /tmp/release
+          paths:
+            - dist-tag
+
+  publish:
+    executor: node
+    steps:
+      # No checkout: this job publishes the tarball that `verify` built and
+      # tested, and never touches Git.
+      - attach_workspace:
+          at: /tmp/release
+      - run:
+          name: Publish to npm
+          command: |
+            NPM_ID_TOKEN="$(circleci run oidc get --claims '{"aud": "npm:registry.npmjs.org"}')"
+            export NPM_ID_TOKEN
+            npm publish "/tmp/release/wiser-schema-${CIRCLE_TAG#v}.tgz" \
+              --tag "$(cat /tmp/release/dist-tag)" \
+              --ignore-scripts

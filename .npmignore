@@ -13,3 +13,5 @@
 !/README.md
 !/LICENSE.md
 !/package.json
+/.circleci/
+/RELEASING.md

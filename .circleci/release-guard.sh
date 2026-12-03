@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Release guards, run from a checkout of the release/<major> head before the
 # manual approval. HEAD has to be the merge commit that promoted one tagged
-# develop commit. Prints "<version> <dist-tag>" for the release on stdout.
+# develop commit. Prints "<version> <dist-tag> <source-sha>" for the release on
+# stdout: the source is the commit to build.
 #
 # Usage: .circleci/release-guard.sh <branch>
 set -euo pipefail
@@ -68,4 +69,4 @@ if grep -qF "\"$version\"" <<<"$published"; then
 fi
 
 echo "release-guard: $name@$version from $source will be published with dist-tag '$dist_tag'" >&2
-echo "$version $dist_tag"
+echo "$version $dist_tag $source"

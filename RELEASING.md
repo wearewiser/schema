@@ -124,9 +124,9 @@ organizations, which connect to GitHub through the GitHub App only.
    the project's GitHub OAuth pipeline, which reads `.circleci/config.yml`
    from the repository, and its default trigger, which fires on every push,
    branch or tag. Releases run on that pipeline. Do not add a GitHub App
-   pipeline or trigger to the project: it would be a different pipeline
-   definition from the one npm trusts, and GitHub App pipelines never build
-   pull requests from forks.
+   pipeline or trigger to the project: releases are supported on the GitHub
+   OAuth pipeline only, and GitHub App pipelines never build pull requests
+   from forks.
 3. In **Project Settings > Advanced**:
    - leave **Only build pull requests** off, so that all pushes start a
      pipeline. The release runs on the push that a merge makes to
@@ -158,10 +158,19 @@ organizations, which connect to GitHub through the GitHub App only.
 package and for this purpose only, not a broader token shared with other
 projects.
 
+The token is a bearer credential. Anyone who has it can use it from
+anywhere, outside CircleCI and without the `approve-publish` approval, to
+publish versions of `@wiser/schema` and to move its dist-tags. The
+restrictions on the `npm-publish` context limit which jobs receive it, not
+what it can do once copied.
+
 1. On npmjs.com, as a maintainer of `@wiser/schema`, create a granular access
    token with:
-   - permission **Read and write** that allows publishing, not stage only;
-   - under **Select Packages**, only the `@wiser/schema` package;
+   - under **Packages and scopes**, permission **Read and write (publish and
+     stage)**, not stage only, and **Only select packages and scopes** with
+     only the `@wiser/schema` package;
+   - under **Organizations**, permission **No access**. This is a separate
+     setting from the package selection above, so set it explicitly;
    - **Bypass two-factor authentication** on. It is off by default, and
      without it the token cannot publish non-interactively;
    - the shortest expiry that covers the release you need it for.
@@ -178,6 +187,15 @@ projects.
    every granular token, whatever its bypass 2FA setting.
 4. When the token is no longer needed, delete `NPM_TOKEN` from the context
    and revoke the token on npmjs.com. Do not wait for it to expire.
+
+npm has announced that publishing new package versions directly with a
+granular access token will be removed in January 2027 (see [Direct
+publishing is being deprecated](https://docs.npmjs.com/about-access-tokens/#direct-publishing-is-being-deprecated)).
+From then on this `publish` job cannot work with any token, and creating or
+rotating a token will not bring it back. Plan the move off token publishing
+before then, to trusted publishing or to whatever npm then supports in its
+place. npm's notice points automation to stage-only tokens and its staging
+workflow, in which a maintainer reviews and promotes the staged version.
 
 Use the token for as short a time as possible. [npm trusted
 publishing](https://docs.npmjs.com/trusted-publishers) over CircleCI OIDC,

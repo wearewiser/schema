@@ -116,11 +116,22 @@ jobs:
           at: /tmp/release
       - run:
           name: Publish to npm
+          # NPM_TOKEN comes from the npm-publish context. The npmrc holds the
+          # literal ${NPM_TOKEN}, which npm expands, never the token itself.
           command: |
+            if [[ -z "${NPM_TOKEN:-}" ]]; then
+              echo "NPM_TOKEN is not set: the npm-publish context must provide it" >&2
+              exit 1
+            fi
+            # Token auth only: npm would try OIDC first if this were set.
+            unset NPM_ID_TOKEN
             read -r version dist_tag source < /tmp/release/release
+            npmrc="$(mktemp)"
+            trap 'rm -f "$npmrc"' EXIT
+            printf '%s\n' '//registry.npmjs.org/:_authToken=${NPM_TOKEN}' > "$npmrc"
             echo "Publishing $version ($dist_tag), built from $source"
-            NPM_ID_TOKEN="$(circleci run oidc get --claims '{"aud": "npm:registry.npmjs.org"}')"
-            export NPM_ID_TOKEN
             npm publish "/tmp/release/wiser-schema-$version.tgz" \
+              --userconfig "$npmrc" \
+              --registry https://registry.npmjs.org/ \
               --tag "$dist_tag" \
               --ignore-scripts

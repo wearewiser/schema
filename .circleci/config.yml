@@ -1,7 +1,9 @@
 version: 2.1
 
-# CI for every branch push, plus an approved npm release for v-prefixed
-# version tags. Setup and the release procedure are in RELEASING.md.
+# CI for every branch push, plus an approved npm release when a tagged develop
+# commit is merged into release/1. The release is built from a checkout of
+# that tagged commit. No job has a tag filter, so a tag push runs nothing.
+# Setup and the release procedure are in RELEASING.md.
 
 executors:
   node:
@@ -11,34 +13,33 @@ executors:
 workflows:
   ci:
     jobs:
-      - verify:
-          filters:
-            tags:
-              only: /^v.*/
+      - verify
       - release-check:
-          filters: &release_tags
+          filters: &release_branch
             branches:
-              ignore: /.*/
-            tags:
-              only: /^v.*/
+              only: release/1
+      - release-build:
+          requires:
+            - release-check
+          filters: *release_branch
       - approve-publish:
           type: approval
           requires:
             - verify
             - release-check
-          filters: *release_tags
+            - release-build
+          filters: *release_branch
       - publish:
           # The only job that can authenticate to npm.
           context: npm-publish
           requires:
             - approve-publish
-          filters: *release_tags
+          filters: *release_branch
 
-jobs:
-  verify:
-    executor: node
+commands:
+  build-and-test:
+    description: Install, lint, test, build, pack and smoke-test the checkout.
     steps:
-      - checkout
       - run:
           name: Install dependencies
           command: npm ci
@@ -61,10 +62,13 @@ jobs:
           command: .circleci/smoke-test.sh /tmp/release/*.tgz
       - store_artifacts:
           path: /tmp/release
-      - persist_to_workspace:
-          root: /tmp/release
-          paths:
-            - '*.tgz'
+
+jobs:
+  verify:
+    executor: node
+    steps:
+      - checkout
+      - build-and-test
 
   release-check:
     executor: node
@@ -74,24 +78,49 @@ jobs:
           name: Check release guards
           command: |
             mkdir -p /tmp/release
-            .circleci/release-guard.sh "$CIRCLE_TAG" > /tmp/release/dist-tag
+            .circleci/release-guard.sh "$CIRCLE_BRANCH" > /tmp/release/release
       - persist_to_workspace:
           root: /tmp/release
           paths:
-            - dist-tag
+            - release
+
+  release-build:
+    executor: node
+    steps:
+      - checkout
+      - attach_workspace:
+          at: /tmp/release
+      - run:
+          name: Check out the release source
+          command: |
+            read -r version dist_tag source < /tmp/release/release
+            git checkout --detach "$source"
+            if [[ "$(git rev-parse HEAD)" != "$source" ]]; then
+              echo "HEAD is not the release source $source" >&2
+              exit 1
+            fi
+            echo "Building $version ($dist_tag) from $(git rev-parse HEAD)"
+      - build-and-test
+      # The only tarball in the workspace, and so the only one `publish` has.
+      - persist_to_workspace:
+          root: /tmp/release
+          paths:
+            - '*.tgz'
 
   publish:
     executor: node
     steps:
-      # No checkout: this job publishes the tarball that `verify` built and
-      # tested, and never touches Git.
+      # No checkout: this job publishes the tarball that `release-build` built
+      # and tested from the release source, and never touches Git.
       - attach_workspace:
           at: /tmp/release
       - run:
           name: Publish to npm
           command: |
+            read -r version dist_tag source < /tmp/release/release
+            echo "Publishing $version ($dist_tag), built from $source"
             NPM_ID_TOKEN="$(circleci run oidc get --claims '{"aud": "npm:registry.npmjs.org"}')"
             export NPM_ID_TOKEN
-            npm publish "/tmp/release/wiser-schema-${CIRCLE_TAG#v}.tgz" \
-              --tag "$(cat /tmp/release/dist-tag)" \
+            npm publish "/tmp/release/wiser-schema-$version.tgz" \
+              --tag "$dist_tag" \
               --ignore-scripts

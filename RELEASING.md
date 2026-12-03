@@ -1,16 +1,29 @@
 # Releasing @wiser/schema
 
-Releases are published to npm by CircleCI when a version tag is pushed and a
-person approves the publish. The pipeline is [.circleci/config.yml](.circleci/config.yml).
+Releases are published to npm by CircleCI when a tagged `develop` commit is
+merged into `release/1` and a person approves the publish. Pushing a tag
+publishes nothing. The pipeline is [.circleci/config.yml](.circleci/config.yml).
 The TypeDoc site is separate: GitHub Actions deploys it on every push to
 `master`.
+
+## Branches
+
+| Branch | Receives | Releases |
+| --- | --- | --- |
+| `feature/*` | commits | nothing |
+| `develop` | pull requests from `feature/*` | nothing |
+| `release/1` | pull requests from `develop`, as merge commits | `1.x.y` versions |
+
+Changes move in one direction: `feature/*`, then `develop`, then `release/1`.
+Nothing is committed on `release/1`, and nothing else is merged into it.
 
 ## What the pipeline does
 
 | Trigger | Jobs |
 | --- | --- |
 | Push to any branch | `verify` |
-| Push of a tag starting with `v` | `verify` and `release-check`, then `approve-publish` (manual), then `publish` |
+| Push to `release/1` | `verify` and `release-check`, then `approve-publish` (manual), then `publish` |
+| Push of a tag | none |
 
 - **`verify`** runs on Node 24.22.1: `npm ci`, `npm run lint`, `npm test`,
   `npm run build`, `npm pack`, then
@@ -18,17 +31,29 @@ The TypeDoc site is separate: GitHub Actions deploys it on every push to
   into an empty project and checks that `@wiser/schema` loads and type-checks,
   and `@wiser/schema/zod` too when the checkout has `zod/package.json`. The
   tarball is stored as a build artifact.
-- **`release-check`** runs [.circleci/release-guard.sh](.circleci/release-guard.sh).
-  It fails unless:
-  - the tag is `vX.Y.Z` or `vX.Y.Z-(alpha|beta|rc).N`;
+- **`release-check`** runs [.circleci/release-guard.sh](.circleci/release-guard.sh)
+  on the head of `release/1`. The source of the release is the second parent
+  of that commit, which is the commit the pull request merged in. The check
+  fails unless:
+  - the head is a merge commit with exactly two parents;
+  - the merge commit has the same files as the source, so the merge added
+    nothing of its own;
+  - exactly one `v*` tag on GitHub points at the source, read at that moment.
+    A tag on an earlier or later commit does not count;
+  - that tag is `v1.Y.Z` or `v1.Y.Z-(alpha|beta|rc).N`;
   - `package.json` and `package-lock.json` both carry exactly that version;
-  - the tagged commit is on `master`, fetched from GitHub at that moment;
+  - the source is a commit of `develop` itself, fetched from GitHub at that
+    moment. A commit of a branch that was merged into `develop` does not
+    count;
   - that version is not on npm yet.
 - **`approve-publish`** waits for a person. It only becomes available once
-  both jobs above have passed.
+  both jobs above have passed in the same pipeline.
 - **`publish`** publishes the tarball that `verify` built and tested. It does
   not check out the repository, runs no lifecycle scripts (`--ignore-scripts`)
   and writes nothing to Git. It is the only job that can authenticate to npm.
+
+Because the merge commit and the tagged commit have the same files, the
+tarball `verify` builds on `release/1` is the tagged commit's tarball.
 
 The npm dist-tag follows the version:
 
@@ -43,6 +68,26 @@ The npm dist-tag follows the version:
 so `latest` points at `1.0.0-alpha.2`. Prereleases from this pipeline do not
 move `latest`; install them with `npm install @wiser/schema@alpha`. `latest`
 moves at the first stable release.
+
+### Merge method
+
+Merge the pull request into `release/1` with **Create a merge commit**. It is
+the only method that records the merged commit, as the second parent.
+
+| How `release/1` was updated | Result |
+| --- | --- |
+| Create a merge commit | released, if the other checks pass |
+| Squash and merge, Rebase and merge | refused: the head is not a merge commit |
+| Fast-forward push | refused: the head is a `develop` commit, not a merge of one |
+
+Pull requests into `develop` can use any merge method.
+
+### What a refused promotion looks like
+
+CircleCI cannot skip a workflow from inside a job, and the pipeline only runs
+after the merge. So a push to `release/1` that is not a valid promotion is not
+prevented and is not shown as skipped: `release-check` fails, the pipeline on
+`release/1` is red, and `approve-publish` never becomes available.
 
 ## One-time setup
 
@@ -78,10 +123,12 @@ organizations, which connect to GitHub through the GitHub App only.
    - remove `All members` and add the security group allowed to release;
    - add a project restriction for this project;
    - add the expression restriction
-     `pipeline.git.tag starts-with "v" and not job.ssh.enabled`.
+     `pipeline.git.branch == "release/1" and not job.ssh.enabled`.
 
    Only `publish` uses the context. A person outside the security group can
-   click approve, but `publish` then fails as unauthorized.
+   click approve, but `publish` then fails as unauthorized. The expression
+   keeps the context away from every tag pipeline and every other branch,
+   whatever the config at that commit says.
 
 ### npm
 
@@ -94,7 +141,7 @@ satisfies both. npm does not generate provenance attestations for CircleCI.
    trusted publisher with:
    - the CircleCI organization ID and project ID;
    - the pipeline definition ID of the project's GitHub OAuth pipeline, the
-     one tag pushes run on (**Project Settings > Project Setup**);
+     one pushes to `release/1` run on (**Project Settings > Project Setup**);
    - VCS origin `github.com/wearewiser/schema`;
    - the context ID of `npm-publish`;
    - `npm publish` allowed.
@@ -108,51 +155,71 @@ satisfies both. npm does not generate provenance attestations for CircleCI.
      --context-id <npm-publish-context-uuid> --allow-publish
    ```
 
+   A trusted publisher has no branch or tag setting. What limits publishing
+   to `release/1` is the context ID here together with the expression
+   restriction on that context.
+
 2. After the first release through the pipeline, set **Settings > Publishing
    access** to **Require two-factor authentication and disallow tokens**, and
    revoke any automation tokens that can publish this package.
 
 ### GitHub
 
-- Keep `master` protected: changes by pull request only, no force pushes.
-- Add a tag ruleset for `v*` that limits creating, updating and deleting those
-  tags to the people allowed to release.
+- `develop`: changes by pull request only, no force pushes, no deletion, and
+  the CircleCI `verify` check (`ci/circleci: verify`) required.
+- `release/1`: the same, plus:
+  - allow only the merge commit method;
+  - limit who can merge to the people allowed to release;
+  - leave **Require branches to be up to date before merging** off. After the
+    first release `release/1` always has merge commits that `develop` lacks,
+    and **Update branch** would add a new, untagged commit to `develop`.
+- Add a tag ruleset for `v*` that limits creating those tags to the people
+  allowed to release, and blocks updating and deleting them.
+- `master` no longer takes part in releases. Keep its existing protection.
 
 ## Cutting a release
 
-The pipeline has to be on `master` before the first version pull request is
-opened. Merge `.circleci/` to `master` in a pull request of its own, with no
-version change. CircleCI builds a tag with the config at the tagged commit,
-and the version pull request needs `verify` to run on its branch.
-
-1. Choose the version `V` (without the `v`) and confirm npm does not have it:
+1. Choose the version `V` (without the `v`) and confirm npm does not have it.
+   On `release/1` the major version is `1`.
 
    ```bash
    npm view @wiser/schema versions dist-tags --json
    ```
 
-2. On a branch from the latest `master`, bump both manifests and open a pull
-   request to `master`:
+2. On a `feature/*` branch from the latest `develop`, bump both manifests and
+   open a pull request to `develop`:
 
    ```bash
    npm version "$V" --no-git-tag-version
    git commit -m "$V" package.json package-lock.json
    ```
 
-3. When `verify` is green and the pull request is merged, tag the merged
-   commit with an annotated tag and push only that tag:
+3. Merge the pull request once `verify` is green. Wait for `verify` to be
+   green on the resulting `develop` commit too, then tag that exact commit
+   with an annotated tag and push only that tag. The tag push starts no job.
 
    ```bash
-   git fetch origin master
-   git tag -a "v$V" -m "v$V" <merged-sha>
+   git fetch origin develop
+   git tag -a "v$V" -m "v$V" <develop-sha>
    git push origin "refs/tags/v$V"
    ```
 
-4. Open the tag's pipeline in CircleCI. Wait for `verify` and `release-check`,
-   look at the tarball under the `verify` artifacts if you want to, then
-   approve `approve-publish`.
+4. Open a pull request from `develop` to `release/1` and merge it with
+   **Create a merge commit** while the tagged commit is still the head of
+   `develop`. Do not use **Update branch**.
 
-5. Confirm the release on npm:
+   If `develop` has moved past the tag, open the pull request from a branch
+   at the tagged commit instead:
+
+   ```bash
+   git push origin "v$V^{commit}:refs/heads/promote/v$V"
+   ```
+
+5. Open the `release/1` pipeline in CircleCI. Wait for `verify` and
+   `release-check`, look at the tarball under the `verify` artifacts if you
+   want to, then approve `approve-publish`.
+
+6. Confirm the release on npm:
 
    ```bash
    npm view "@wiser/schema@$V" version dist.tarball
@@ -160,5 +227,48 @@ and the version pull request needs `verify` to run on its branch.
    ```
 
 If a job fails for a reason unrelated to the release, such as a network
-error, rerun the workflow from the failed job. If a guard fails, do not move
-the tag: fix the cause on `master` and release the next version.
+error, rerun the workflow from the failed job. If `release-check` fails:
+
+- No tag on the source: push the tag for that commit, then rerun the workflow
+  from the failed job.
+- Squashed or rebased into `release/1`: open the pull request from `develop`
+  again and merge it with **Create a merge commit**.
+- The merge commit does not have the same files as its source: `release/1`
+  has a change that `develop` lacks. Get that change onto `develop` by pull
+  request, tag the new `develop` commit and promote it.
+- Anything else: do not move the tag. Fix the cause on `develop` and release
+  the next version.
+
+## Moving off the `master` tag pipeline
+
+Until this change, pushing a `v*` tag on a `master` commit started the
+release. CircleCI builds a tag with the config at the tagged commit, so that
+workflow still exists on every commit that has the old config. Switch over in
+this order:
+
+1. Check that no tag pipeline is waiting at `approve-publish`. Cancel any that
+   is.
+2. Change the expression restriction on the `npm-publish` context to
+   `pipeline.git.branch == "release/1" and not job.ssh.enabled`. This is the
+   switch: from here no tag pipeline can publish. A `v*` tag pushed on a
+   commit with the old config still starts the old workflow, but its
+   `publish` job fails as unauthorized.
+3. Check the npm trusted publisher. It needs no change if the project still
+   uses the same GitHub OAuth pipeline and the same `npm-publish` context,
+   because the pipeline definition ID and context ID are the same.
+4. Merge this pipeline into `develop` by pull request, and apply the GitHub
+   settings above.
+5. Check that `develop` on GitHub contains `release/1`. A promotion is
+   refused when `release/1` has files that `develop` lacks.
+
+   ```bash
+   git fetch origin develop release/1
+   git merge-base --is-ancestor origin/release/1 origin/develop && echo ok
+   ```
+
+6. Cut the first release as described above. The merge brings this pipeline
+   to `release/1` with it; do not merge it there on its own, which would only
+   produce a red `release-check`.
+
+From then on, do not push `v*` tags on `master` commits. The existing tags
+stay where they are: only a tag on the commit being promoted counts.

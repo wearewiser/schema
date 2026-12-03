@@ -182,4 +182,4 @@ Generates the TSDocs for the current project.
 
 ## Releasing
 
-Releases are published to npm by CircleCI from version tags. See [RELEASING.md](https://github.com/wearewiser/schema/blob/master/RELEASING.md).
+Releases are published to npm by CircleCI when a tagged `develop` commit is merged into `release/1`. See [RELEASING.md](https://github.com/wearewiser/schema/blob/release/1/RELEASING.md).

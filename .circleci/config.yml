@@ -1,7 +1,8 @@
 version: 2.1
 
-# CI for every branch push, plus an approved npm release for v-prefixed
-# version tags. Setup and the release procedure are in RELEASING.md.
+# CI for every branch push, plus an approved npm release when a tagged develop
+# commit is merged into release/1. No job has a tag filter, so a tag push runs
+# nothing. Setup and the release procedure are in RELEASING.md.
 
 executors:
   node:
@@ -11,28 +12,23 @@ executors:
 workflows:
   ci:
     jobs:
-      - verify:
-          filters:
-            tags:
-              only: /^v.*/
+      - verify
       - release-check:
-          filters: &release_tags
+          filters: &release_branch
             branches:
-              ignore: /.*/
-            tags:
-              only: /^v.*/
+              only: release/1
       - approve-publish:
           type: approval
           requires:
             - verify
             - release-check
-          filters: *release_tags
+          filters: *release_branch
       - publish:
           # The only job that can authenticate to npm.
           context: npm-publish
           requires:
             - approve-publish
-          filters: *release_tags
+          filters: *release_branch
 
 jobs:
   verify:
@@ -74,11 +70,11 @@ jobs:
           name: Check release guards
           command: |
             mkdir -p /tmp/release
-            .circleci/release-guard.sh "$CIRCLE_TAG" > /tmp/release/dist-tag
+            .circleci/release-guard.sh "$CIRCLE_BRANCH" > /tmp/release/release
       - persist_to_workspace:
           root: /tmp/release
           paths:
-            - dist-tag
+            - release
 
   publish:
     executor: node
@@ -90,8 +86,9 @@ jobs:
       - run:
           name: Publish to npm
           command: |
+            read -r version dist_tag < /tmp/release/release
             NPM_ID_TOKEN="$(circleci run oidc get --claims '{"aud": "npm:registry.npmjs.org"}')"
             export NPM_ID_TOKEN
-            npm publish "/tmp/release/wiser-schema-${CIRCLE_TAG#v}.tgz" \
-              --tag "$(cat /tmp/release/dist-tag)" \
+            npm publish "/tmp/release/wiser-schema-$version.tgz" \
+              --tag "$dist_tag" \
               --ignore-scripts

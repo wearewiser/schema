@@ -57,7 +57,11 @@ Nothing is committed on `release/1`, and nothing else is merged into it.
 - **`publish`** publishes the tarball that `release-build` built and tested.
   It does not check out the repository, runs no lifecycle scripts
   (`--ignore-scripts`) and writes nothing to Git. It is the only job that can
-  authenticate to npm.
+  authenticate to npm, with the `NPM_TOKEN` from the `npm-publish` context.
+  It fails before publishing if `NPM_TOKEN` is not set. The token goes to npm
+  through a private temporary npmrc that holds the literal line
+  `//registry.npmjs.org/:_authToken=${NPM_TOKEN}`, which npm expands, and is
+  deleted when the step exits. The registry is `https://registry.npmjs.org/`.
 
 So the published tarball is built from a checkout of the tagged commit
 itself, not of the merge commit.
@@ -120,9 +124,9 @@ organizations, which connect to GitHub through the GitHub App only.
    the project's GitHub OAuth pipeline, which reads `.circleci/config.yml`
    from the repository, and its default trigger, which fires on every push,
    branch or tag. Releases run on that pipeline. Do not add a GitHub App
-   pipeline or trigger to the project: it would be a different pipeline
-   definition from the one npm trusts, and GitHub App pipelines never build
-   pull requests from forks.
+   pipeline or trigger to the project: releases are supported on the GitHub
+   OAuth pipeline only, and GitHub App pipelines never build pull requests
+   from forks.
 3. In **Project Settings > Advanced**:
    - leave **Only build pull requests** off, so that all pushes start a
      pipeline. The release runs on the push that a merge makes to
@@ -134,7 +138,8 @@ organizations, which connect to GitHub through the GitHub App only.
      builds from forked pull requests** off. Fork pull requests then get
      `verify` with no contexts, secrets or OIDC tokens.
 4. In **Organization Settings > Contexts**, create a context named
-   `npm-publish`. It holds no environment variables. Restrict it:
+   `npm-publish`. It holds one environment variable, `NPM_TOKEN` (see npm
+   below), and nothing else. Restrict it:
    - remove `All members` and add the security group allowed to release;
    - add a project restriction for this project;
    - add the expression restriction
@@ -142,41 +147,64 @@ organizations, which connect to GitHub through the GitHub App only.
 
    Only `publish` uses the context. A person outside the security group can
    click approve, but `publish` then fails as unauthorized. The expression
-   keeps the context away from every tag pipeline and every other branch,
-   whatever the config at that commit says.
+   keeps the context, and so the token, away from every tag pipeline and
+   every other branch, whatever the config at that commit says. Do not put
+   the token in any other context, such as one shared across the
+   organization, or in project environment variables.
 
 ### npm
 
-Publishing uses [npm trusted publishing](https://docs.npmjs.com/trusted-publishers)
-over CircleCI OIDC, so there is no npm token to store. It needs CircleCI
-cloud, npm 11.5.1 or later and Node 22.14.0 or later; the pinned image
-satisfies both. npm does not generate provenance attestations for CircleCI.
+`publish` authenticates with an npm access token. Use a token made for this
+package and for this purpose only, not a broader token shared with other
+projects.
 
-1. On npmjs.com, open the `@wiser/schema` package settings and add a CircleCI
-   trusted publisher with:
-   - the CircleCI organization ID and project ID;
-   - the pipeline definition ID of the project's GitHub OAuth pipeline, the
-     one pushes to `release/1` run on (**Project Settings > Project Setup**);
-   - VCS origin `github.com/wearewiser/schema`;
-   - the context ID of `npm-publish`;
-   - `npm publish` allowed.
+The token is a bearer credential. Anyone who has it can use it from
+anywhere, outside CircleCI and without the `approve-publish` approval, to
+publish versions of `@wiser/schema` and to move its dist-tags. The
+restrictions on the `npm-publish` context limit which jobs receive it, not
+what it can do once copied.
 
-   The same from the CLI (npm 11.15.0 or later, account 2FA on):
+1. On npmjs.com, as a maintainer of `@wiser/schema`, create a granular access
+   token with:
+   - under **Packages and scopes**, permission **Read and write (publish and
+     stage)**, not stage only, and **Only select packages and scopes** with
+     only the `@wiser/schema` package;
+   - under **Organizations**, permission **No access**. This is a separate
+     setting from the package selection above, so set it explicitly;
+   - **Bypass two-factor authentication** on. It is off by default, and
+     without it the token cannot publish non-interactively;
+   - the shortest expiry that covers the release you need it for.
 
-   ```bash
-   npm trust circleci @wiser/schema \
-     --org-id <uuid> --project-id <uuid> --pipeline-definition-id <uuid> \
-     --vcs-origin github.com/wearewiser/schema \
-     --context-id <npm-publish-context-uuid> --allow-publish
-   ```
+   npm now has only granular tokens: legacy (classic) tokens have been
+   removed.
+2. In the `npm-publish` context, add it as the environment variable
+   `NPM_TOKEN`. Paste it there only: do not store it anywhere else, and do
+   not add it to any other context.
+3. In the `@wiser/schema` package settings, check that **Settings >
+   Publishing access** allows tokens, that is **Require two-factor
+   authentication or a granular access token with bypass 2fa enabled**. With
+   **Require two-factor authentication and disallow tokens**, npm refuses
+   every granular token, whatever its bypass 2FA setting.
+4. When the token is no longer needed, delete `NPM_TOKEN` from the context
+   and revoke the token on npmjs.com. Do not wait for it to expire.
 
-   A trusted publisher has no branch or tag setting. What limits publishing
-   to `release/1` is the context ID here together with the expression
-   restriction on that context.
+npm has announced that publishing new package versions directly with a
+granular access token will be removed in January 2027 (see [Direct
+publishing is being deprecated](https://docs.npmjs.com/about-access-tokens/#direct-publishing-is-being-deprecated)).
+From then on this `publish` job cannot work with any token, and creating or
+rotating a token will not bring it back. Plan the move off token publishing
+before then, to trusted publishing or to whatever npm then supports in its
+place. npm's notice points automation to stage-only tokens and its staging
+workflow, in which a maintainer reviews and promotes the staged version.
 
-2. After the first release through the pipeline, set **Settings > Publishing
-   access** to **Require two-factor authentication and disallow tokens**, and
-   revoke any automation tokens that can publish this package.
+Use the token for as short a time as possible. [npm trusted
+publishing](https://docs.npmjs.com/trusted-publishers) over CircleCI OIDC,
+which needs no stored token, is the preferred long-term setup. The pipeline
+used it until a `publish` failed with `ENEEDAUTH`; why it failed has not been
+established. Going back to it is a change to `publish` and to this file, made
+and released like any other change. Once it is back, set publishing access to
+**Require two-factor authentication and disallow tokens** and revoke every
+token that can publish this package.
 
 ### GitHub
 
@@ -262,6 +290,21 @@ error, rerun the workflow from the failed job. If `release-check` fails:
 - Anything else: do not move the tag. Fix the cause on `develop` and release
   the next version.
 
+### After a `publish` that failed with OIDC
+
+A pipeline runs the config of the commit it was started for, and a rerun
+uses the same config. So rerunning a pipeline whose `publish` used OIDC runs
+OIDC again, even after the npm setup above; it does not pick up this change
+to `publish`.
+
+Publishing with the token needs a new pipeline on `release/1` whose commit
+has the revised config. The usual rules still apply: `release/1` takes the
+change only from `develop`, through a tagged commit promoted with a merge
+commit whose files match it, and a tag is never moved or deleted. The
+revised config is not on the commit that an existing tag points at, so it is
+released by cutting the next version, as described above, from a `develop`
+commit that contains it.
+
 ## Moving off the `master` tag pipeline
 
 Until this change, pushing a `v*` tag on a `master` commit started the
@@ -286,9 +329,7 @@ this order:
    the context, not the approval button: once approved, `publish` fails as
    unauthorized. Expect that failure, and do not loosen the expression to
    clear it.
-3. Check the npm trusted publisher. It needs no change if the project still
-   uses the same GitHub OAuth pipeline and the same `npm-publish` context,
-   because the pipeline definition ID and context ID are the same.
+3. Set up npm as described under [npm](#npm) above.
 4. Bring `develop` on GitHub up to `release/1`, keeping its history. When
    this was written `develop` was 49 commits behind `release/1` and had no
    commits of its own, so a fast-forward is enough. Never force-push either

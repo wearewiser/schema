@@ -15,8 +15,9 @@ The TypeDoc site is separate: GitHub Actions deploys it on every push to
 - **`verify`** runs on Node 24.22.1: `npm ci`, `npm run lint`, `npm test`,
   `npm run build`, `npm pack`, then
   [.circleci/smoke-test.sh](.circleci/smoke-test.sh), which installs the tarball
-  into an empty project and checks that it loads and type-checks. The tarball
-  is stored as a build artifact.
+  into an empty project and checks that `@wiser/schema` loads and type-checks,
+  and `@wiser/schema/zod` too when the checkout has `zod/package.json`. The
+  tarball is stored as a build artifact.
 - **`release-check`** runs [.circleci/release-guard.sh](.circleci/release-guard.sh).
   It fails unless:
   - the tag is `vX.Y.Z` or `vX.Y.Z-(alpha|beta|rc).N`;
@@ -50,12 +51,29 @@ before the first release.
 
 ### CircleCI
 
-1. Set up the `wearewiser/schema` project in CircleCI cloud, using the config
-   in the repository. Check that tag pushes start a pipeline: a GitHub App
-   pipeline needs a trigger that includes tag pushes.
-2. In **Project Settings > Advanced**, leave **Pass secrets to builds from
-   forked pull requests** off.
-3. In **Organization Settings > Contexts**, create a context named
+The release is supported in one setup only: the `github/wearewiser`
+organization on CircleCI cloud, with this project on its GitHub OAuth
+pipeline. The reason is the security group restriction in step 4, which
+limits who can release. CircleCI's
+[VCS integration feature matrix](https://circleci.com/docs/guides/integration/version-control-system-integration-overview/)
+offers it in `github` type organizations and not in `circleci/<UUID>`
+organizations, which connect to GitHub through the GitHub App only.
+
+1. In **Organization Settings > Overview**, check that the organization slug
+   is `github/wearewiser`. If it is `circleci/<UUID>`, stop. Do not release
+   from that organization, and do not drop the security group restriction to
+   make it work there.
+2. Set up the `wearewiser/schema` project in that organization. This creates
+   the project's GitHub OAuth pipeline, which reads `.circleci/config.yml`
+   from the repository, and its default trigger, which fires on every push,
+   branch or tag. Releases run on that pipeline. Do not add a GitHub App
+   pipeline or trigger to the project: it would be a different pipeline
+   definition from the one npm trusts, and GitHub App pipelines never build
+   pull requests from forks.
+3. In **Project Settings > Advanced**, turn **Build forked pull requests** on
+   and leave **Pass secrets to builds from forked pull requests** off. Fork
+   pull requests then get `verify` with no contexts, secrets or OIDC tokens.
+4. In **Organization Settings > Contexts**, create a context named
    `npm-publish`. It holds no environment variables. Restrict it:
    - remove `All members` and add the security group allowed to release;
    - add a project restriction for this project;
@@ -74,7 +92,9 @@ satisfies both. npm does not generate provenance attestations for CircleCI.
 
 1. On npmjs.com, open the `@wiser/schema` package settings and add a CircleCI
    trusted publisher with:
-   - the CircleCI organization ID, project ID and pipeline definition ID;
+   - the CircleCI organization ID and project ID;
+   - the pipeline definition ID of the project's GitHub OAuth pipeline, the
+     one tag pushes run on (**Project Settings > Project Setup**);
    - VCS origin `github.com/wearewiser/schema`;
    - the context ID of `npm-publish`;
    - `npm publish` allowed.
@@ -100,6 +120,11 @@ satisfies both. npm does not generate provenance attestations for CircleCI.
 
 ## Cutting a release
 
+The pipeline has to be on `master` before the first version pull request is
+opened. Merge `.circleci/` to `master` in a pull request of its own, with no
+version change. CircleCI builds a tag with the config at the tagged commit,
+and the version pull request needs `verify` to run on its branch.
+
 1. Choose the version `V` (without the `v`) and confirm npm does not have it:
 
    ```bash
@@ -122,8 +147,6 @@ satisfies both. npm does not generate provenance attestations for CircleCI.
    git tag -a "v$V" -m "v$V" <merged-sha>
    git push origin "refs/tags/v$V"
    ```
-
-   The tagged commit has to contain `.circleci/config.yml`.
 
 4. Open the tag's pipeline in CircleCI. Wait for `verify` and `release-check`,
    look at the tarball under the `verify` artifacts if you want to, then

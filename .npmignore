@@ -5,6 +5,7 @@
 /src/
 /tslint.json
 /tsconfig.json
+/tsconfig.build.json
 /.npmrc
 /.travis.yml
 /*.tgz
@@ -12,3 +13,5 @@
 !/README.md
 !/LICENSE.md
 !/package.json
+/.circleci/
+/RELEASING.md

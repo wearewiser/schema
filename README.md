@@ -59,3 +59,7 @@ Cleans the project directory of all compilation artifacts.
 
 ### npm run docs
 Generates the TSDocs for the current project.
+
+## Releasing
+
+Releases are published to npm by CircleCI from version tags. See [RELEASING.md](https://github.com/wearewiser/schema/blob/master/RELEASING.md).

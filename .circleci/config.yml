@@ -31,7 +31,7 @@ workflows:
           filters: *release_branch
       - publish:
           # The only job that can authenticate to npm.
-          context: npm-publish
+          context: publisher
           requires:
             - approve-publish
           filters: *release_branch
@@ -116,11 +116,11 @@ jobs:
           at: /tmp/release
       - run:
           name: Publish to npm
-          # NPM_TOKEN comes from the npm-publish context. The npmrc holds the
-          # literal ${NPM_TOKEN}, which npm expands, never the token itself.
+          # NPM_TOKEN comes from the shared publisher context. The npmrc holds
+          # the literal ${NPM_TOKEN}, which npm expands, never the token itself.
           command: |
             if [[ -z "${NPM_TOKEN:-}" ]]; then
-              echo "NPM_TOKEN is not set: the npm-publish context must provide it" >&2
+              echo "NPM_TOKEN is not set: the publisher context must provide it" >&2
               exit 1
             fi
             # Token auth only: npm would try OIDC first if this were set.

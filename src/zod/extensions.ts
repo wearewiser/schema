@@ -245,6 +245,22 @@ export const extensionSchemas = {
      */
     linkedin_job_description_url: z.string(),
   }),
+
+  /**
+    * The seniority or career level of the position.
+    */
+  jobLevel: z.object({
+    /**
+     * The candidate-facing job level.
+     * @example "Senior"
+     */
+    job_level: z.string().optional(),
+    /**
+     * The source job level.
+     * @example "Senior"
+     */
+    raw_job_level: z.string().optional(),
+  }),
 };
 
 /**

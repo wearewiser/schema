@@ -376,6 +376,8 @@ describe('@wiser/schema/zod', () => {
         application_url_fr: null,
         business_filter_url: null,
         linkedin_job_description_url: 'https://example.com/jobs/1?utm_source=linkedIn',
+        job_level: 'Entry',
+        raw_job_level: 'P1',
       };
       let kept = {};
       for (const key of EXTENSION_KEYS) {
